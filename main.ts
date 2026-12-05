@@ -10,7 +10,7 @@
 // compare. If no Chromium can be found, the screenshots already in screenshots/ are
 // reused instead of regenerated, and the run says so.
 
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -231,6 +231,17 @@ function treeReport(dir: string): string[] {
   return lines.sort();
 }
 
+/** Make a tree writable: copies out of the read-only repository arrive as 0444/0555. */
+function makeWritableTree(path: string): void {
+  const st = statSync(path);
+  if (st.isDirectory()) {
+    for (const entry of readdirSync(path)) makeWritableTree(join(path, entry));
+    chmodSync(path, 0o755);
+  } else {
+    chmodSync(path, 0o644);
+  }
+}
+
 async function main(): Promise<void> {
   const shots = readShots();
   const chromePath = findChromium();
@@ -249,8 +260,17 @@ async function main(): Promise<void> {
   }
 
   // A clean output directory every run: the same repository writes the same bytes.
-  rmSync(out, { recursive: true, force: true });
+  // Never remove the output directory itself: in the grader it is a mount point
+  // owned by root (/output), and removing it fails with EACCES and exits 1 — clear
+  // only the entries inside it (it starts empty there, so usually there is nothing
+  // to clear). Entries left by an earlier run are read-only copies (0444/0555),
+  // so make them writable before removing them.
   mkdirSync(out, { recursive: true });
+  for (const entry of readdirSync(out)) {
+    const full = join(out, entry);
+    makeWritableTree(full);
+    rmSync(full, { recursive: true, force: true });
+  }
   cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
   cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 
